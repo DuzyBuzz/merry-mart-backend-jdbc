@@ -1,158 +1,114 @@
 package com.merry_mart.accounting_system.repository;
 
 import com.merry_mart.accounting_system.model.Users;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
-import javax.sql.DataSource;
-import java.sql.*;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
+import java.util.Optional;
 
 @Repository
 public class UsersRepository {
 
-    private final DataSource dataSource;
+    private final JdbcTemplate jdbc;
 
-    public UsersRepository(DataSource dataSource) {
-        this.dataSource = dataSource;
+    public UsersRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
     }
 
-    // ------------------ CREATE ------------------
-    public void createUser(Users user) {
-        String sql = "INSERT INTO users (user_id, first_name, last_name, position, user_name, password, role) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?)";
+    private final RowMapper<Users> mapper = (rs, rowNum) -> {
+        Users u = new Users();
+        u.setUserId(rs.getLong("user_id"));      // ✅ INT → Long
+        u.setFirstName(rs.getString("first_name"));
+        u.setLastName(rs.getString("last_name"));
+        u.setPosition(rs.getString("position"));
+        u.setUserName(rs.getString("username"));
+        u.setPassword(rs.getString("password"));
+        u.setRole(rs.getString("role"));
+        u.setCreatedAt(rs.getDate("created_at"));
+        return u;
+    };
 
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setString(1, UUID.randomUUID().toString()); // Generate UUID for new user
-            stmt.setString(2, user.getFirstName());
-            stmt.setString(3, user.getLastName());
-            stmt.setString(4, user.getPosition());
-            stmt.setString(5, user.getUserName());
-            stmt.setString(6, user.getPassword()); // Hash in real app
-            stmt.setString(7, user.getRole());
-
-            stmt.executeUpdate();
-
-        } catch (SQLException e) {
-            e.printStackTrace();
-        }
-    }
-
-    // ------------------ READ ------------------
-
-    // Find all users
+    /** SELECT * FROM users */
     public List<Users> findAll() {
-        List<Users> usersList = new ArrayList<>();
         String sql = "SELECT * FROM users";
-
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
-
-            while (rs.next()) {
-                usersList.add(mapResultSetToUser(rs));
-            }
-
-        } catch (SQLException e) {
-            e.printStackTrace();
-        }
-        return usersList;
+        return jdbc.query(sql, mapper);
     }
+    public Users findByUsernameAndPassword(String username, String password) {
 
-    // Find user by ID
-    public Users findById(UUID id) {
-        String sql = "SELECT * FROM users WHERE user_id = ?";
+        String sql = """
+        SELECT * FROM users
+        WHERE username = ? AND password = ?
+    """;
 
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setString(1, id.toString());
-            ResultSet rs = stmt.executeQuery();
-
-            if (rs.next()) {
-                return mapResultSetToUser(rs);
-            }
-
-        } catch (SQLException e) {
-            e.printStackTrace();
-        }
-        return null;
-    }
-
-    // Find by username and password (login)
-    public Users findByUserNameAndPassword(String userName, String password) {
-        String sql = "SELECT * FROM users WHERE user_name = ? AND password = ?";
-
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setString(1, userName);
-            stmt.setString(2, password); // Hash in real app
-
-            ResultSet rs = stmt.executeQuery();
-            if (rs.next()) {
-                return mapResultSetToUser(rs);
-            }
-
-        } catch (SQLException e) {
-            e.printStackTrace();
-        }
-        return null;
-    }
-
-    // ------------------ UPDATE ------------------
-    public void update(Users user) {
-        String sql = "UPDATE users SET first_name = ?, last_name = ?, position = ?, user_name = ?, password = ?, role = ? " +
-                "WHERE user_id = ?";
-
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setString(1, user.getFirstName());
-            stmt.setString(2, user.getLastName());
-            stmt.setString(3, user.getPosition());
-            stmt.setString(4, user.getUserName());
-            stmt.setString(5, user.getPassword());
-            stmt.setString(6, user.getRole());
-            stmt.setString(7, user.getUserId().toString());
-
-            stmt.executeUpdate();
-
-        } catch (SQLException e) {
-            e.printStackTrace();
+        try {
+            return jdbc.queryForObject(sql, mapper, username, password);
+        } catch (Exception e) {
+            return null;
         }
     }
+        public List<Users> searchUsers(String keyword) {
+            String sql = """
+            SELECT user_id, username, first_name, last_name, role, status
+            FROM users
+            WHERE username LIKE ?
+               OR first_name LIKE ?
+               OR last_name LIKE ?
+            ORDER BY last_name, first_name
+            LIMIT 50
+        """;
 
-    // ------------------ DELETE ------------------
-    public boolean deleteById(UUID id) {
-        String sql = "DELETE FROM users WHERE user_id = ?";
-
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            stmt.setString(1, id.toString());
-            int affectedRows = stmt.executeUpdate();
-            return affectedRows > 0;
-
-        } catch (SQLException e) {
-            e.printStackTrace();
+            String search = "%" + keyword + "%";
+            return jdbc.query(sql, mapper, search, search, search);
         }
-        return false;
-    }
 
-    // ------------------ UTILITY ------------------
-    private Users mapResultSetToUser(ResultSet rs) throws SQLException {
-        return new Users(
-                UUID.fromString(rs.getString("user_id")),
-                rs.getString("first_name"),
-                rs.getString("last_name"),
-                rs.getString("position"),
-                rs.getString("user_name"),
-                rs.getString("password"),
-                rs.getString("role")
+
+    public int insert(Users u) {
+        String sql = """
+        INSERT INTO users
+        (first_name, last_name, username, password, position, role, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, NOW())
+    """;
+
+        return jdbc.update(
+                sql,
+                u.getFirstName(),
+                u.getLastName(),
+                u.getUserName(),
+                u.getPassword(),
+                u.getPosition(),
+                u.getRole()
         );
     }
+    public int update(Long id, Users u) {
+        String sql = """
+        UPDATE users
+        SET first_name = ?,
+            last_name = ?,
+            username = ?,
+            password = ?,
+            position = ?,
+            role = ?
+        WHERE user_id = ?
+    """;
+
+        return jdbc.update(
+                sql,
+                u.getFirstName(),
+                u.getLastName(),
+                u.getUserName(),
+                u.getPassword(),
+                u.getPosition(),
+                u.getRole(),
+                id
+        );
+    }
+    public int deleteById(Long id) {
+        String sql = "DELETE FROM users WHERE user_id = ?";
+        return jdbc.update(sql, id);
+    }
+
+
 }
